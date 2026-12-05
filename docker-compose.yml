@@ -1,0 +1,37 @@
+# Full stack: nginx -> 2 Nexus nodes -> Postgres + Redis.   docker compose up --build
+# Then open http://localhost:8080. Needs JWT_SECRET in the environment or a .env file
+# (generate one: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))").
+x-app: &app
+  build: .
+  restart: unless-stopped
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_started }
+  environment: &env
+    DATABASE_URL: postgres://nexus:nexus@postgres:5432/nexus
+    REDIS_URL: redis://redis:6379
+    JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET (min 32 chars)}
+    TRUST_PROXY: "1"
+    COOKIE_SECURE: "0" # plain http on localhost; set to 1 behind TLS
+
+services:
+  app1:
+    <<: *app
+    environment: { <<: *env, NODE_ID: app1 }
+  app2:
+    <<: *app
+    environment: { <<: *env, NODE_ID: app2 }
+  nginx:
+    image: nginx:1.27-alpine
+    ports: ["8080:80"]
+    volumes: ["./nginx.conf:/etc/nginx/conf.d/default.conf:ro"]
+    depends_on: [app1, app2]
+  postgres:
+    image: postgres:16-alpine
+    environment: { POSTGRES_USER: nexus, POSTGRES_PASSWORD: nexus, POSTGRES_DB: nexus }
+    volumes: ["pgdata:/var/lib/postgresql/data"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U nexus"], interval: 3s, retries: 20 }
+  redis:
+    image: redis:7-alpine
+volumes:
+  pgdata:
